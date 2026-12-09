@@ -164,6 +164,19 @@ Si l’atelier signale une impossibilité de joindre Google, vérifier la connex
 
 L'expérience principale fait 100 % de la hauteur de l'écran, sans scroll vertical ; seules les fenêtres d'édition de récit et de commentaires peuvent défiler si nécessaire.
 
+Les builds Node et PHP ciblent Safari/iOS 15, notamment pour l’iPhone 7. La hauteur dispose d’un repli basé sur la zone visible du navigateur lorsque `dvh` est indisponible. Les petits écrans réservent davantage de place à la photo ; en paysage, récit et galerie passent côte à côte.
+
+Pour vérifier l’interface mobile sur Chromium et WebKit, avec des données fictives et sans accès à la base réelle :
+
+```bash
+python -m pip install playwright
+python -m playwright install chromium webkit
+npm run build:php
+python tests/mobile-ui.test.py
+```
+
+Ces tests couvrent petits écrans, paysage, rotation, miniatures, récit, agrandissement, commentaires et replis pour certaines API absentes. Ils utilisent les moteurs actuels ; ils ne remplacent pas un essai sur un véritable iPhone sous iOS 15. L’option `--screenshots <dossier>` permet de conserver des captures pour inspection.
+
 ## Déploiement simple sur VPS (Docker Compose)
 
 Prévoir un VPS Linux avec Docker et le plugin Docker Compose, ainsi qu'un nom de domaine pointant vers le serveur.

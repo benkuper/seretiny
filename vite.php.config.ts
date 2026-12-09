@@ -22,7 +22,7 @@ export default defineConfig({
         .replace(/(url\(['"]?)\/(?!\/)/g, `$1${base}/`);
     }
   }, svelte({configFile: false})],
-  build: { outDir: '../../dist-php', emptyOutDir: true, manifest: true, rollupOptions: {
+  build: { target: ['es2020', 'safari15'], cssTarget: 'safari15', outDir: '../../dist-php', emptyOutDir: true, manifest: true, rollupOptions: {
     input: fileURLToPath(new URL('./php/client/main.ts', import.meta.url))
   } }
 });
