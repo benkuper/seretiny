@@ -96,7 +96,8 @@ function process_media(string $tmp, string $name, bool $requireCapture = false):
             $output = DATA_DIR . "/media/$id.mp4";
             $codecs = $native ? ['-c','copy'] : ['-vf',"scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",'-c:v','libx264','-preset','veryfast','-crf','24','-pix_fmt','yuv420p','-threads','2','-c:a','aac','-b:a','128k','-ac','2'];
             run_tool($ffmpeg, array_merge(['-nostdin','-v','error','-y'], $input, ['-map','0:V:0','-map','0:a:0?','-map_metadata','-1','-map_chapters','-1'], $codecs, ['-movflags','+faststart','-t','600',$output]), 160);
-            $png = run_tool($ffmpeg, ['-nostdin','-v','error','-protocol_whitelist','file,pipe','-i',$output,'-vf','scale=1900:1500:force_original_aspect_ratio=decrease','-frames:v','1','-threads','1','-f','image2pipe','-c:v','png','pipe:1'], 30);
+            // Before -i, -threads limits decoding. The existing output limit only applies to PNG encoding.
+            $png = run_tool($ffmpeg, ['-nostdin','-v','error','-filter_threads','1','-threads','2','-protocol_whitelist','file,pipe','-i',$output,'-vf','scale=1900:1500:force_original_aspect_ratio=decrease','-frames:v','1','-threads','1','-f','image2pipe','-c:v','png','pipe:1'], 30);
             $image = @imagecreatefromstring($png); if (!$image) throw new DomainException('Miniature vidéo illisible.');
             image_variant($image, $large, false); image_variant($image, $thumb, true);
         }

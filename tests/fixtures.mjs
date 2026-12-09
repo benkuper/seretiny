@@ -6,12 +6,12 @@ import { mkdtemp, readFile, unlink, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-export async function video(name, {date = '2023-05-01T08:00:00Z', format = 'mp4', audioOnly = false, cameraDate} = {}) {
+export async function video(name, {date = '2023-05-01T08:00:00Z', format = 'mp4', audioOnly = false, cameraDate, size = '64x48', rate = 10} = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'seretiny-video-fixture-'));
   const path = join(directory, `clip.${format}`);
   const color = createHash('sha256').update(name).digest('hex').slice(0, 6);
   try {
-    const input = audioOnly ? [] : ['-f', 'lavfi', '-i', `color=c=0x${color}:s=64x48:r=10`];
+    const input = audioOnly ? [] : ['-f', 'lavfi', '-i', `color=c=0x${color}:s=${size}:r=${rate}`];
     const codecs = format === 'webm' ? ['-c:v', 'libvpx-vp9', '-c:a', 'libopus'] : ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac'];
     await promisify(execFile)(process.env.FFMPEG_PATH || 'ffmpeg', ['-nostdin', '-v', 'error', '-y', ...input,
       '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '1', ...codecs,
