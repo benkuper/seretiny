@@ -85,7 +85,8 @@ globalThis.fetch = async (input, init = {}) => {
           filename: `${id}.mp4`, mimeType: 'video/mp4', baseUrl: `https://lh3.googleusercontent.com/${id}`,
           mediaFileMetadata: {videoMetadata: {processingStatus: status}}
         }});
-        return asJson({mediaItems: [clip('google-video', 'READY'), clip('google-processing', 'PROCESSING')]});
+        return asJson({mediaItems: [clip('google-video', 'READY'), clip('google-processing', 'PROCESSING'),
+          clip('google-untrusted-redirect', 'READY'), clip('google-redirect-loop', 'READY')]});
       }
       if (scenario === 'chronological') return asJson({mediaItems: [
         item('google-late', '2022-12-02T23:30:00Z'),
@@ -121,18 +122,32 @@ globalThis.fetch = async (input, init = {}) => {
     }
     throw new Error(`Unexpected Google API path: ${url.pathname}`);
   }
+  if (url.hostname === 'video-downloads.googleusercontent.com') {
+    assert.equal(url.href, 'https://video-downloads.googleusercontent.com/clip?signature=test');
+    assert.equal(init.headers.Authorization, undefined, 'The signed video CDN URL must not receive the OAuth token');
+    assert.equal(init.redirect, 'manual');
+    const fixture = await video('google-video.mp4', {date: null});
+    return new Response(fixture.buffer, {headers: {'Content-Type': fixture.type}});
+  }
+  if (url.hostname === 'untrusted.invalid') throw new Error('Untrusted redirect must not be fetched');
   if (url.hostname === 'lh3.googleusercontent.com') {
     assert.match(init.headers.Authorization, /^Bearer test-access-token:/);
-    assert.equal(init.redirect, 'error');
     const isVideo = url.pathname.endsWith('=dv');
+    assert.equal(init.redirect, isVideo ? 'manual' : 'error');
     assert.ok(url.pathname.endsWith('=d') || isVideo);
     if (init.headers.Authorization.endsWith(':repeat')) return new Response('Duplicate should not be downloaded', {status: 500});
     if (init.headers.Authorization.endsWith(':large-selection')) await new Promise(resolve => setTimeout(resolve, 8));
     const path = url.pathname.slice(1, isVideo ? -3 : -2);
     if (isVideo) {
+      if (path === 'google-untrusted-redirect') return Response.redirect('https://untrusted.invalid/clip');
+      if (path === 'google-redirect-loop') {
+        const attempts = (mediaAttempts.get(path) || 0) + 1;
+        mediaAttempts.set(path, attempts);
+        assert.ok(attempts <= 4, 'Video redirects must be bounded');
+        return Response.redirect(url.href);
+      }
       assert.equal(path, 'google-video');
-      const fixture = await video('google-video.mp4', {date: null});
-      return new Response(fixture.buffer, {headers: {'Content-Type': fixture.type}});
+      return Response.redirect('https://video-downloads.googleusercontent.com/clip?signature=test');
     }
     const attempts = (mediaAttempts.get(path) || 0) + 1;
     mediaAttempts.set(path, attempts);

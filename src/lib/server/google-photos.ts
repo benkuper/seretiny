@@ -276,29 +276,46 @@ export async function downloadGooglePhoto(photo: GooglePhoto, token: string): Pr
   if (video && photo.mediaFile.mediaFileMetadata?.videoMetadata?.processingStatus !== 'READY') {
     throw new Error('Cette vidéo n’est pas encore prête dans Google Photos. Réessaie après son traitement.');
   }
-  const url = new URL(photo.mediaFile.baseUrl);
-  if (url.protocol !== 'https:' || url.username || url.password || url.port ||
-    !(url.hostname === 'googleusercontent.com' || url.hostname.endsWith('.googleusercontent.com'))) {
+  const base = new URL(photo.mediaFile.baseUrl);
+  if (base.protocol !== 'https:' || base.username || base.password || base.port ||
+    !(base.hostname === 'googleusercontent.com' || base.hostname.endsWith('.googleusercontent.com'))) {
     throw new Error('Adresse de téléchargement Google Photos invalide.');
   }
-  return readGoogleResponse(`${url}=${video ? 'dv' : 'd'}`, {headers: {Authorization: `Bearer ${token}`},
-    redirect: 'error'}, 'Téléchargement de la photo', async response => {
-      if (!response.ok || !response.body) throw new Error('Téléchargement Google Photos impossible. Réessaie la sélection.');
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      try {
-        while (true) {
-          const {done, value} = await reader.read();
-          if (done) break;
-          size += value.byteLength;
-          if (size > (video ? MAX_VIDEO_FILE : MAX_FILE)) throw new Error(video ? 'Chaque vidéo doit faire au maximum 100 Mo.' : 'Chaque photo doit faire au maximum 12 Mo.');
-          chunks.push(value);
+  let url: URL = new URL(`${base}=${video ? 'dv' : 'd'}`);
+  let authenticated = true;
+  for (let hop = 0; ; hop++) {
+    const result: File | string | null = await readGoogleResponse(url.href, {headers: authenticated ? {Authorization: `Bearer ${token}`} : {},
+      redirect: video ? 'manual' : 'error'}, video ? 'Téléchargement de la vidéo' : 'Téléchargement de la photo', async response => {
+        if (video && [301, 302, 303, 307, 308].includes(response.status)) {
+          await response.body?.cancel().catch(() => {});
+          return response.headers.get('location');
         }
-      } finally {
-        await reader.cancel().catch(() => {});
-        reader.releaseLock();
-      }
-      return new File([Buffer.concat(chunks)], photo.mediaFile.filename || (video ? 'Google Photos.mp4' : 'Google Photos.jpg'), {type: photo.mediaFile.mimeType});
-    }, 120_000);
+        if (!response.ok || !response.body) throw new Error('Téléchargement Google Photos impossible. Réessaie la sélection.');
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        try {
+          while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > (video ? MAX_VIDEO_FILE : MAX_FILE)) throw new Error(video ? 'Chaque vidéo doit faire au maximum 100 Mo.' : 'Chaque photo doit faire au maximum 12 Mo.');
+            chunks.push(value);
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+          reader.releaseLock();
+        }
+        return new File([Buffer.concat(chunks)], photo.mediaFile.filename || (video ? 'Google Photos.mp4' : 'Google Photos.jpg'), {type: photo.mediaFile.mimeType});
+      }, 120_000);
+    if (result instanceof File) return result;
+    const next: URL | null = result ? URL.parse(result, url) : null;
+    if (hop >= 3 || !next || next.protocol !== 'https:' || next.username || next.password || next.port ||
+      (next.origin !== base.origin && next.hostname !== 'video-downloads.googleusercontent.com')) {
+      throw new Error('Redirection de téléchargement Google Photos invalide.');
+    }
+    // The CDN URL is signed by Google. Keep the OAuth bearer on the original origin.
+    authenticated &&= next.origin === base.origin;
+    url = next;
+  }
 }

@@ -32,8 +32,8 @@ function save_google(array $flow): void {
     query('DELETE FROM php_google_flows WHERE expires_at<=?', [time()]);
     query('INSERT INTO php_google_flows(id,payload,expires_at) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,expires_at=excluded.expires_at', [$id,base64_encode($iv.$tag.$encrypted),time()+2592000]);
 }
-function google_http(string $url, string $method = 'GET', array $headers = [], ?string $body = null, ?string $file = null, int $limit = 2097152): array {
-    if (GoogleTransport::$override !== null) return (GoogleTransport::$override)($url,$method,$headers,$body,$file,$limit);
+function google_http(string $url, string $method = 'GET', array $headers = [], ?string $body = null, ?string $file = null, int $limit = 2097152, bool $readRedirect = false): array {
+    if (GoogleTransport::$override !== null) return (GoogleTransport::$override)($url,$method,$headers,$body,$file,$limit,$readRedirect);
     for ($attempt=0; $attempt<3; $attempt++) {
         $result = ''; $written = 0; $tooLarge = false; $handle = $file ? fopen($file,'wb') : null;
         $curl = curl_init($url);
@@ -43,8 +43,11 @@ function google_http(string $url, string $method = 'GET', array $headers = [], ?
                 if ($handle) return fwrite($handle,$chunk); $result .= $chunk; return strlen($chunk);
             }]);
         if ($body !== null) curl_setopt($curl,CURLOPT_POSTFIELDS,$body);
-        $ok = curl_exec($curl); $errno = curl_errno($curl); $status = curl_getinfo($curl,CURLINFO_RESPONSE_CODE); curl_close($curl); if ($handle) fclose($handle);
+        $ok = curl_exec($curl); $errno = curl_errno($curl); $status = curl_getinfo($curl,CURLINFO_RESPONSE_CODE);
+        $location = $readRedirect && in_array($status,[301,302,303,307,308],true) ? curl_getinfo($curl,CURLINFO_REDIRECT_URL) : null;
+        curl_close($curl); if ($handle) fclose($handle);
         if ($tooLarge) throw new DomainException('Fichier Google trop volumineux pour être importé.');
+        if ($ok !== false && $location) return ['redirect'=>$location];
         if ($ok !== false && $status>=200 && $status<300) return $file ? [] : json_decode($result,true,512,JSON_THROW_ON_ERROR);
         if ($ok === false && in_array($errno,[CURLE_OPERATION_TIMEDOUT,CURLE_COULDNT_CONNECT,CURLE_COULDNT_RESOLVE_HOST,CURLE_RECV_ERROR,CURLE_PARTIAL_FILE],true) && $attempt<2) { usleep(($attempt+1)*500000); continue; }
         if ($status === 401 || $status === 403) throw new DomainException('Autorisation Google refusée ou expirée. Reconnecte le compte.');
@@ -113,14 +116,33 @@ function google_start(): void {
     $flow['progress'] = ['status'=>'running','total'=>0,'processed'=>0,'imported'=>0,'duplicates'=>0,'created'=>0,'failed'=>0,'errors'=>[],'selectedId'=>null,'message'=>''];
     $flow['job'] = ['fallback'=>$fallback,'items'=>[],'next'=>'','seen'=>[],'loaded'=>false]; save_google($flow);
 }
+function google_media_host(string $url): ?string {
+    if (str_contains($url,'\\') || preg_match('/[\x00-\x20\x7f]/',$url)) return null;
+    $parts = parse_url($url);
+    if (($parts['scheme'] ?? '') !== 'https' || isset($parts['user']) || isset($parts['pass']) || isset($parts['port'])) return null;
+    return strtolower($parts['host'] ?? '') ?: null;
+}
 function google_download(array $item, string $token): string {
     if (!in_array($item['type'] ?? '',['PHOTO','VIDEO'],true)) throw new DomainException('Choisis une photo ou une vidéo.');
     $video = $item['type'] === 'VIDEO';
     if ($video && ($item['mediaFile']['mediaFileMetadata']['videoMetadata']['processingStatus'] ?? '') !== 'READY') throw new DomainException('Cette vidéo n’est pas encore prête dans Google Photos. Réessaie après son traitement.');
-    $url = $item['mediaFile']['baseUrl'] ?? ''; $parts = parse_url($url); $host = $parts['host'] ?? '';
-    if (($parts['scheme'] ?? '') !== 'https' || isset($parts['user']) || isset($parts['pass']) || isset($parts['port']) || !($host === 'googleusercontent.com' || str_ends_with($host,'.googleusercontent.com'))) throw new DomainException('Adresse de téléchargement Google Photos invalide.');
+    $base = $item['mediaFile']['baseUrl'] ?? ''; $host = google_media_host($base);
+    if (!$host || !preg_match('/^(?:[a-z0-9-]+\.)*googleusercontent\.com$/D',$host)) throw new DomainException('Adresse de téléchargement Google Photos invalide.');
     $tmp = tempnam(PRIVATE_DIR,'google-');
-    try { google_http($url.'='.($video ? 'dv' : 'd'),'GET',['Authorization: Bearer '.$token],null,$tmp,($video ? 100 : 12)*1024*1024); return $tmp; }
+    try {
+        $url = $base.'='.($video ? 'dv' : 'd'); $authenticated = true;
+        for ($hop = 0; ; $hop++) {
+            $response = google_http($url,'GET',$authenticated ? ['Authorization: Bearer '.$token] : [],null,$tmp,($video ? 100 : 12)*1024*1024,$video);
+            if (!isset($response['redirect'])) return $tmp;
+            $next = $response['redirect']; $nextHost = google_media_host($next);
+            if (!$video || $hop >= 3 || ($nextHost !== $host && $nextHost !== 'video-downloads.googleusercontent.com')) {
+                throw new DomainException('Redirection de téléchargement Google Photos invalide.');
+            }
+            // Google redirects =dv to a signed URL. Do not send OAuth credentials to another host.
+            $authenticated = $authenticated && $nextHost === $host;
+            $url = $next;
+        }
+    }
     catch (Throwable $e) { unlink($tmp); throw $e; }
 }
 function google_tick(): array {

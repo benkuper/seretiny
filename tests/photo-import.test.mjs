@@ -766,12 +766,14 @@ test('AVIF images sharing the MP4 file signature still import as photos', async 
   assert.equal(database.prepare("SELECT kind FROM photos WHERE original_name='still-photo.avif'").get().kind, 'photo');
 });
 
-test('Google video downloads use dv, import ready clips and report videos still being processed', async () => {
+test('Google video downloads use dv and follow only bounded, trusted redirects', async () => {
   await connectGoogle('videos');
   const progress = await importGoogle();
   assert.equal(progress.imported, 1);
-  assert.equal(progress.failed, 1);
+  assert.equal(progress.failed, 3);
   assert.match(progress.errors[0], /pas encore prête/);
+  assert.match(progress.errors[1], /Redirection .* invalide/);
+  assert.match(progress.errors[2], /Redirection .* invalide/);
   const loaded = (await loadedDays()).find(item => item.date === '2023-07-02');
   assert.equal(loaded.photos[0].kind, 'video');
   assert.equal(loaded.photos[0].taken_at, '2023-07-02T01:30:00.000');
